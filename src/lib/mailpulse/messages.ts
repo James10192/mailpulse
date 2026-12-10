@@ -15,6 +15,7 @@ import { emitWebhookEvent } from "./webhooks";
 import { toPrismaJson } from "./json";
 import { normalizeContactPhone } from "@/lib/phone-numbers";
 import { requestHash } from "./idempotency";
+import { ownsAnnouncementAttemptReplay } from "./announcement-retry-gate";
 import { dispatchQueuedMessage, type MailPulseMessageOrganization } from "./message-direct-dispatch";
 import { responseForMessage, type ApiMessageResponse } from "./message-response";
 import { canReceiveChannel } from "./consent";
@@ -101,7 +102,7 @@ export async function createIdempotentCommunicationMessage(params: CreateCommuni
           },
         });
         if (existing) {
-          return storedIdempotentMessageResult(tx, existing, params.organizationId, params.idempotencyKey, expectedRequestHash);
+          return storedIdempotentMessageResult(tx, existing, params, expectedRequestHash);
         }
 
         const message = await createMessageRecord(tx, params, sender);
@@ -303,9 +304,14 @@ async function dispatchAndPublishMessage(
   return response;
 }
 
-async function findStoredMessageResponse(params: {
+type StoredMessageScope = {
   organizationId: string;
   idempotencyKey: string;
+  apiKeyId?: string | null;
+  applicationId?: string | null;
+};
+
+async function findStoredMessageResponse(params: StoredMessageScope & {
   method: string;
   path: string;
 }, expectedRequestHash: string) {
@@ -320,23 +326,30 @@ async function findStoredMessageResponse(params: {
     },
   });
   if (!record) return null;
-  return storedIdempotentMessageResult(prisma, record, params.organizationId, params.idempotencyKey, expectedRequestHash);
+  return storedIdempotentMessageResult(prisma, record, params, expectedRequestHash);
 }
 
 async function storedIdempotentMessageResult(
   db: Pick<Prisma.TransactionClient, "communicationMessage">,
   record: { responseBody: Prisma.JsonValue; statusCode: number; requestHash: string },
-  organizationId: string,
-  idempotencyKey: string,
+  params: StoredMessageScope,
   expectedRequestHash: string,
 ) {
+  const { organizationId, idempotencyKey } = params;
   if (record.requestHash !== expectedRequestHash) {
     return { type: "conflict" as const, response: idempotencyConflictResponse, statusCode: 409 as const, messageId: null };
   }
   const message = await db.communicationMessage.findUnique({
     where: { organizationId_idempotencyKey: { organizationId, idempotencyKey } },
-    select: { id: true },
+    select: {
+      id: true, apiKeyId: true, applicationId: true, origin: true, channel: true,
+      recipientType: true, recipientValue: true, externalTenantId: true, idempotencyKey: true, metadata: true,
+    },
   });
+  if (idempotencyKey.startsWith("klassci-v3-")
+      && !ownsAnnouncementAttemptReplay(message, idempotencyKey, params.apiKeyId ?? null, params.applicationId ?? null)) {
+    return { type: "conflict" as const, response: idempotencyConflictResponse, statusCode: 409 as const, messageId: null };
+  }
   return {
     type: "replay" as const,
     response: record.responseBody,
@@ -358,6 +371,12 @@ async function recoverIdempotentMessageResponse(params: CreateCommunicationMessa
     where: { organizationId_idempotencyKey: { organizationId: params.organizationId, idempotencyKey: params.idempotencyKey } },
   });
   if (!message) return null;
+
+  // V3 claims and messages are atomic. An orphan cannot prove the original
+  // request body or the attempt authorization; quarantine instead of dispatch.
+  if (params.idempotencyKey.startsWith("klassci-v3-")) {
+    return { type: "conflict" as const, response: idempotencyConflictResponse, statusCode: 409 as const, messageId: null };
+  }
 
   const response = responseForMessage(message);
   try {
