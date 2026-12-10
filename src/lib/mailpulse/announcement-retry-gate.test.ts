@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ownsAnnouncementAttemptReplay,
   precedingAnnouncementReference,
   priorAttemptPermitsRetry,
   type RetryEvidence,
@@ -54,4 +55,26 @@ test("never skip an attempt number or fall back to legacy", () => {
   assert.equal(priorAttemptPermitsRetry(safe, previous, next, "esbtp-abidjan", safe.recipientValue, false), false);
   assert.equal(precedingAnnouncementReference("klassci-annonce-2-courriel-581"), null);
   assert.equal(precedingAnnouncementReference("klassci-v3-esbtp-abidjan-annonce-2-courriel-581-essai-1"), null);
+});
+
+test("v3 replay belongs only to the original API key, application and tenant", () => {
+  const message = {
+    ...safe,
+    apiKeyId: "key-a",
+    applicationId: "app-a",
+    idempotencyKey: current,
+    metadata: { source: "klassci", workflow_event: "announcement_email", external_reference: current },
+  };
+  assert.equal(ownsAnnouncementAttemptReplay(message, current, "key-a", "app-a"), true);
+  assert.equal(ownsAnnouncementAttemptReplay(message, current, "key-b", "app-a"), false);
+  assert.equal(ownsAnnouncementAttemptReplay(message, current, "key-a", "app-b"), false);
+  assert.equal(ownsAnnouncementAttemptReplay(message, current, null, "app-a"), false);
+  assert.equal(ownsAnnouncementAttemptReplay(message, current, "key-a", null), false);
+  assert.equal(ownsAnnouncementAttemptReplay(null, current, "key-a", "app-a"), false);
+  for (const changes of [
+    { externalTenantId: "esbtp-yakro" }, { origin: "CAMPAIGN" },
+    { channel: "WHATSAPP" }, { recipientType: "PHONE" },
+    { idempotencyKey: previous }, { metadata: null }, { metadata: safe.metadata },
+  ]) assert.equal(ownsAnnouncementAttemptReplay({ ...message, ...changes }, current, "key-a", "app-a"), false);
+  assert.equal(ownsAnnouncementAttemptReplay(message, previous, "key-a", "app-a"), false);
 });
