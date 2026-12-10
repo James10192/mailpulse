@@ -7,6 +7,8 @@ import { isAnnouncementLookupMatch, type AnnouncementLookupMessage } from "./ann
  * A provider event, unknown outcome or suppression is never eligible.
  */
 export type RetryEvidence = {
+  apiKeyId: string | null;
+  applicationId: string | null;
   origin: string | null;
   channel: string;
   recipientType: string;
@@ -41,6 +43,7 @@ export function priorAttemptPermitsRetry(
   tenant: string,
   recipient: string,
   isSuppressed: boolean,
+  owner: { apiKeyId: string; applicationId: string | null },
 ): boolean {
   const expectedPrevious = precedingAnnouncementReference(targetKey);
   if (!expectedPrevious || expectedPrevious !== previousKey || !original || isSuppressed) return false;
@@ -51,7 +54,10 @@ export function priorAttemptPermitsRetry(
   const meta = original.metadata;
   if (!meta || typeof meta !== "object" || Array.isArray(meta)) return false;
   const data = meta as Record<string, unknown>;
-  return original.origin === "API"
+  return !!owner.apiKeyId
+    && original.apiKeyId === owner.apiKeyId
+    && original.applicationId === owner.applicationId
+    && original.origin === "API"
     && original.channel === "EMAIL"
     && original.recipientType === "EMAIL"
     && original.recipientValue === recipient

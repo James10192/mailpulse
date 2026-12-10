@@ -10,7 +10,10 @@ import {
 const previous = "klassci-v2-esbtp-abidjan-annonce-2-courriel-581";
 const current = "klassci-v3-esbtp-abidjan-annonce-2-courriel-581-essai-2";
 
+const owner = { apiKeyId: "key-a", applicationId: "app-a" };
+
 const safe: RetryEvidence = {
+  ...owner,
   origin: "API", channel: "EMAIL", recipientType: "EMAIL",
   recipientValue: "student@example.test", externalTenantId: "esbtp-abidjan",
   idempotencyKey: previous, status: "FAILED",
@@ -24,7 +27,7 @@ const safe: RetryEvidence = {
 
 test("only a prior pre-dispatch failure permits attempt #2", () => {
   assert.equal(precedingAnnouncementReference(current), previous);
-  assert.equal(priorAttemptPermitsRetry(safe, previous, current, "esbtp-abidjan", safe.recipientValue, false), true);
+  assert.equal(priorAttemptPermitsRetry(safe, previous, current, "esbtp-abidjan", safe.recipientValue, false, owner), true);
   assert.equal(precedingAnnouncementReference("klassci-v3-esbtp-abidjan-annonce-2-courriel-581-essai-3"), current);
 });
 
@@ -38,21 +41,23 @@ test("refuse a bounced, suppressed, complained, delayed or uncertain prior outco
     { metadata: null }, { origin: "CAMPAIGN" }, { recipientType: "PHONE" },
     { externalTenantId: "esbtp-yakro" }, { recipientValue: "another@example.test" },
     { idempotencyKey: "forged" },
+    { apiKeyId: "key-b" }, { apiKeyId: null },
+    { applicationId: "app-b" }, { applicationId: null },
   ]) {
     assert.equal(
-      priorAttemptPermitsRetry({ ...safe, ...changes }, previous, current, "esbtp-abidjan", safe.recipientValue, false),
+      priorAttemptPermitsRetry({ ...safe, ...changes }, previous, current, "esbtp-abidjan", safe.recipientValue, false, owner),
       false, JSON.stringify(changes),
     );
   }
-  assert.equal(priorAttemptPermitsRetry(safe, previous, current, "esbtp-abidjan", safe.recipientValue, true), false);
-  assert.equal(priorAttemptPermitsRetry(safe, previous, current, "esbtp-yakro", safe.recipientValue, false), false);
-  assert.equal(priorAttemptPermitsRetry(safe, previous, current, "esbtp-abidjan", "another@example.test", false), false);
-  assert.equal(priorAttemptPermitsRetry(null, previous, current, "esbtp-abidjan", safe.recipientValue, false), false);
+  assert.equal(priorAttemptPermitsRetry(safe, previous, current, "esbtp-abidjan", safe.recipientValue, true, owner), false);
+  assert.equal(priorAttemptPermitsRetry(safe, previous, current, "esbtp-yakro", safe.recipientValue, false, owner), false);
+  assert.equal(priorAttemptPermitsRetry(safe, previous, current, "esbtp-abidjan", "another@example.test", false, owner), false);
+  assert.equal(priorAttemptPermitsRetry(null, previous, current, "esbtp-abidjan", safe.recipientValue, false, owner), false);
 });
 
 test("never skip an attempt number or fall back to legacy", () => {
   const next = "klassci-v3-esbtp-abidjan-annonce-2-courriel-581-essai-3";
-  assert.equal(priorAttemptPermitsRetry(safe, previous, next, "esbtp-abidjan", safe.recipientValue, false), false);
+  assert.equal(priorAttemptPermitsRetry(safe, previous, next, "esbtp-abidjan", safe.recipientValue, false, owner), false);
   assert.equal(precedingAnnouncementReference("klassci-annonce-2-courriel-581"), null);
   assert.equal(precedingAnnouncementReference("klassci-v3-esbtp-abidjan-annonce-2-courriel-581-essai-1"), null);
 });
@@ -77,4 +82,18 @@ test("v3 replay belongs only to the original API key, application and tenant", (
     { idempotencyKey: previous }, { metadata: null }, { metadata: safe.metadata },
   ]) assert.equal(ownsAnnouncementAttemptReplay({ ...message, ...changes }, current, "key-a", "app-a"), false);
   assert.equal(ownsAnnouncementAttemptReplay(message, previous, "key-a", "app-a"), false);
+});
+
+test("a new retry requires the same original API key and application", () => {
+  for (const otherOwner of [
+    { apiKeyId: "key-b", applicationId: "app-a" },
+    { apiKeyId: "key-a", applicationId: "app-b" },
+    { apiKeyId: "key-a", applicationId: null },
+    { apiKeyId: "", applicationId: "app-a" },
+  ]) {
+    assert.equal(priorAttemptPermitsRetry(safe, previous, current, "esbtp-abidjan", safe.recipientValue, false, otherOwner), false);
+  }
+  // Existing unbound API keys can only continue their own unbound history.
+  assert.equal(priorAttemptPermitsRetry({ ...safe, applicationId: null }, previous, current,
+    "esbtp-abidjan", safe.recipientValue, false, { apiKeyId: "key-a", applicationId: null }), true);
 });

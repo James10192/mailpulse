@@ -64,6 +64,7 @@ export async function POST(request: Request) {
         where: {
           organizationId: auth.organizationId,
           apiKeyId: auth.id,
+          applicationId: auth.applicationId,
           idempotencyKey: previousKey,
           externalTenantId: tenant,
           origin: "API",
@@ -85,7 +86,9 @@ export async function POST(request: Request) {
       }),
     ]);
 
-    if (!priorAttemptPermitsRetry(prior, previousKey, idempotencyKey, tenant, recipient, !!suppressed)) {
+    if (!priorAttemptPermitsRetry(prior, previousKey, idempotencyKey, tenant, recipient, !!suppressed, {
+      apiKeyId: auth.id, applicationId: auth.applicationId,
+    })) {
       return Response.json({ error: "Previous attempt not proven safe to retry", code: "retry_not_authorized" }, { status: 409 });
     }
   }
