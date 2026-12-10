@@ -1,4 +1,5 @@
 import { parseAnnouncementReference } from "./announcement-reference";
+import { isAnnouncementLookupMatch, type AnnouncementLookupMessage } from "./announcement-message-lookup";
 
 /**
  * An attempt-v3 reference is not an authorization to replay a delivered
@@ -62,4 +63,20 @@ export function priorAttemptPermitsRetry(
     && data.source === "klassci"
     && data.workflow_event === "announcement_email"
     && data.external_reference === previousKey;
+}
+
+/** Replay is a read or continuation of the SAME attempt, not a new send.
+ * An organization-wide idempotency claim alone is not proof of ownership.
+ */
+export function ownsAnnouncementAttemptReplay(
+  message: (AnnouncementLookupMessage & { apiKeyId: string | null; applicationId: string | null }) | null,
+  key: string,
+  apiKeyId: string | null,
+  applicationId: string | null,
+): boolean {
+  const reference = parseAnnouncementReference(key);
+  return !!message && !!apiKeyId && reference?.version === 3 && reference.tenant !== null
+    && message.apiKeyId === apiKeyId
+    && message.applicationId === applicationId
+    && isAnnouncementLookupMatch(message, key, reference.tenant);
 }
