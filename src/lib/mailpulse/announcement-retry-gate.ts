@@ -24,7 +24,26 @@ export type RetryEvidence = {
 const SAFE_PRE_DISPATCH_ERRORS = new Set([
   "template_not_configured",
   "channel_not_configured",
+  "email_sender_not_configured",
 ]);
+
+/** A local failure is evidence, not permission to retry. No HTTP or DB reads. */
+export function hasAnnouncementPreDispatchFailure(
+  message: RetryEvidence,
+  key: string,
+  tenant: string,
+  owner: { apiKeyId: string; applicationId: string | null },
+): boolean {
+  const reference = parseAnnouncementReference(key);
+  return !!owner.apiKeyId
+    && reference !== null && reference.version !== 1
+    && message.apiKeyId === owner.apiKeyId
+    && message.applicationId === owner.applicationId
+    && isAnnouncementLookupMatch(message, key, tenant)
+    && message.status === "FAILED"
+    && message.providerMessageId === null
+    && SAFE_PRE_DISPATCH_ERRORS.has(message.errorCode ?? "");
+}
 
 export function precedingAnnouncementReference(key: string): string | null {
   const p = parseAnnouncementReference(key);
@@ -51,24 +70,8 @@ export function priorAttemptPermitsRetry(
   const p = parseAnnouncementReference(targetKey);
   if (!p || p.version !== 3 || p.tenant !== tenant) return false;
 
-  const meta = original.metadata;
-  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return false;
-  const data = meta as Record<string, unknown>;
-  return !!owner.apiKeyId
-    && original.apiKeyId === owner.apiKeyId
-    && original.applicationId === owner.applicationId
-    && original.origin === "API"
-    && original.channel === "EMAIL"
-    && original.recipientType === "EMAIL"
-    && original.recipientValue === recipient
-    && original.externalTenantId === tenant
-    && original.idempotencyKey === previousKey
-    && original.status === "FAILED"
-    && original.providerMessageId === null
-    && SAFE_PRE_DISPATCH_ERRORS.has(original.errorCode ?? "")
-    && data.source === "klassci"
-    && data.workflow_event === "announcement_email"
-    && data.external_reference === previousKey;
+  return original.recipientValue === recipient
+    && hasAnnouncementPreDispatchFailure(original, previousKey, tenant, owner);
 }
 
 /** Replay is a read or continuation of the SAME attempt, not a new send.

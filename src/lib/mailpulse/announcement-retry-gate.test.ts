@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  hasAnnouncementPreDispatchFailure,
   ownsAnnouncementAttemptReplay,
   precedingAnnouncementReference,
   priorAttemptPermitsRetry,
@@ -96,4 +97,18 @@ test("a new retry requires the same original API key and application", () => {
   // Existing unbound API keys can only continue their own unbound history.
   assert.equal(priorAttemptPermitsRetry({ ...safe, applicationId: null }, previous, current,
     "esbtp-abidjan", safe.recipientValue, false, { apiKeyId: "key-a", applicationId: null }), true);
+});
+
+test("read-only proof distinguishes missing verified email sender from ambiguous provider errors", () => {
+  const local = { ...safe, errorCode: "email_sender_not_configured" };
+  assert.equal(hasAnnouncementPreDispatchFailure(local, previous, "esbtp-abidjan", owner), true);
+  assert.equal(priorAttemptPermitsRetry(local, previous, current, "esbtp-abidjan", safe.recipientValue, false, owner), true);
+  for (const changes of [
+    { errorCode: "provider_error" }, { errorCode: "consent_denied" },
+    { status: "SUBMISSION_UNKNOWN" }, { providerMessageId: "provider-id" },
+    { applicationId: "another-app" }, { apiKeyId: "another-key" },
+    { externalTenantId: "other-school" },
+  ]) assert.equal(hasAnnouncementPreDispatchFailure({ ...local, ...changes }, previous, "esbtp-abidjan", owner), false);
+  assert.equal(hasAnnouncementPreDispatchFailure(local, previous, "esbtp-yakro", owner), false);
+  assert.equal(priorAttemptPermitsRetry(local, previous, current, "esbtp-abidjan", safe.recipientValue, true, owner), false);
 });
