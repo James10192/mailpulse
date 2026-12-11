@@ -213,6 +213,8 @@ async function completeDirectDispatch(
   return prisma.communicationMessage.findUniqueOrThrow({ where: { id: message.id } });
 }
 
+class EmailSenderNotConfiguredError extends Error {}
+
 async function dispatchEmailMessage(message: CommunicationMessageWithTemplate, defaultEmailSenderId: string | null) {
   let from: string;
   try {
@@ -220,7 +222,7 @@ async function dispatchEmailMessage(message: CommunicationMessageWithTemplate, d
   } catch (error) {
     return markMessageFailed(
       message.id,
-      "provider_error",
+      error instanceof EmailSenderNotConfiguredError ? "email_sender_not_configured" : "provider_error",
       error instanceof Error ? error.message : "Echec de la preparation de l'envoi email.",
       message.processingToken,
     );
@@ -277,7 +279,7 @@ async function resolveEmailFromAddress(message: CommunicationMessageWithTemplate
   });
   if (verifiedDomain) return formatFromAddress(requestedName, `noreply@${verifiedDomain.domain}`);
 
-  throw new Error("Aucun domaine expediteur verifie n'est configure pour cette organisation.");
+  throw new EmailSenderNotConfiguredError("Aucun domaine expediteur verifie n'est configure pour cette organisation.");
 }
 
 async function isVerifiedSenderEmail(organizationId: string, email: string) {
